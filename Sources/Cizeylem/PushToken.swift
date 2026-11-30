@@ -14,16 +14,22 @@ enum PushEnvironment: String, Sendable {
 
 // MARK: - İzin
 
-/// Bildirim izni. Değerler sunucunun sözlüğüdür (`push.Token.Permission`):
+/// Bildirim izni. Çekirdek değerler sunucunun sözlüğüdür (`push.Token.Permission`):
 /// `authorized` | `denied` | `not_determined` | `unknown`.
 ///
-/// iOS'un `provisional` ve `ephemeral` durumları `authorized`'a düşer: ikisi de bildirim
-/// TESLİM EDİLEBİLİR demektir ve sunucunun sözlüğünde ayrı karşılıkları yok. Ayrım
-/// gerekirse sözlüğü genişletmek sunucu tarafının işidir (faz C).
+/// iOS'un `provisional` ve `ephemeral` durumları **olduğu gibi** taşınır, `authorized`'a
+/// düşürülmez: provisional bildirim sessizce Bildirim Merkezi'ne düşer — kullanıcı banner da
+/// ses de görmez. "Bildirimi açık olanlar" kitlesi bu ikisini aynı sayarsa kampanya, aslında
+/// hiç fark etmeyecek insanlara gider. Bilgi burada kaybedilirse geri getirilemez; taşımak
+/// bedava (sunucu `permission`'ı serbest metin olarak saklıyor).
 enum PushPermission: String, Sendable {
     case authorized
     case denied
     case notDetermined = "not_determined"
+    /// Sessiz teslimat: bildirim Bildirim Merkezi'ne düşer, kullanıcıyı kesmez.
+    case provisional
+    /// App Clip'e verilen, uygulama ömrüyle sınırlı izin.
+    case ephemeral
     /// Durum okunamadı (platformda `UNUserNotificationCenter` yok ya da sorgu yanıtsız kaldı).
     /// "İzin yok" ile karıştırılmaz: bilmemek, reddedilmiş olmak değildir.
     case unknown
@@ -47,7 +53,8 @@ struct SystemPushPermission: PushPermissionReading {
         case .authorized: return .authorized
         case .denied: return .denied
         case .notDetermined: return .notDetermined
-        case .provisional, .ephemeral: return .authorized
+        case .provisional: return .provisional
+        case .ephemeral: return .ephemeral
         @unknown default: return .unknown
         }
         #else

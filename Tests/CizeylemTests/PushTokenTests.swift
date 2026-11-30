@@ -263,6 +263,26 @@ final class PushTokenTests: XCTestCase {
         XCTAssertEqual(PushPermission.denied.rawValue, "denied")
         XCTAssertEqual(PushPermission.notDetermined.rawValue, "not_determined")
         XCTAssertEqual(PushPermission.unknown.rawValue, "unknown")
+        // `provisional` ve `ephemeral` `authorized`'a DÜŞÜRÜLMEZ: provisional bildirim sessizce
+        // Bildirim Merkezi'ne düşer, kullanıcı banner da ses de görmez. İkisini aynı saymak,
+        // "bildirimi açık olanlar" kitlesine aslında hiç fark etmeyecek insanları katardı.
+        XCTAssertEqual(PushPermission.provisional.rawValue, "provisional")
+        XCTAssertEqual(PushPermission.ephemeral.rawValue, "ephemeral")
+    }
+
+    func testSessizIzinOlaydaAyriGorunur() async {
+        let net = PushNet()
+        let permission = FakePermission(.provisional)
+        let core = await started(net, permission: permission)
+        let token = Data(repeating: 0x0a, count: 32)
+        await core.setPushToken(token)
+        await permission.set(.authorized)
+        await core.setPushToken(token)
+        await core.flush()
+        let events = await net.pushEvents
+        XCTAssertEqual(events.count, 2, "provisional → authorized bir izin DEĞİŞİMİdir")
+        XCTAssertEqual(events.first?.props["permission"], "provisional")
+        XCTAssertEqual(events.last?.props["permission"], "authorized")
     }
 
     // MARK: - reset()
