@@ -103,6 +103,43 @@ public enum Cizeylem {
         pipe.send(.deepLink(url))
     }
 
+    // MARK: - Push
+
+    /// APNs cihaz belirtecini Çizeylem'e iletir.
+    ///
+    /// ```swift
+    /// func application(_: UIApplication,
+    ///                  didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+    ///     Cizeylem.setPushToken(token)
+    /// }
+    /// ```
+    ///
+    /// Ortam (`sandbox`/`production`) sağlama profilinden, bildirim izni ise
+    /// `UNUserNotificationCenter`'dan **sorulmadan okunur**. SDK izin İSTEMEZ: iOS'ta izin bir
+    /// kez sorulur ve yanlış anda sorulursa o kullanıcı kalıcı kaybedilir; sorma anı
+    /// uygulamanın kendi akışına aittir.
+    ///
+    /// Olay yalnız gerçekten yeni bir bilgi varsa gider: ilk kayıt, belirteç değişimi, izin
+    /// değişimi ve `reset()` sonrası ilk çağrı.
+    public static func setPushToken(_ deviceToken: Data) {
+        pipe.send(.pushToken(deviceToken))
+    }
+
+    /// Bildirime dokunulduğunda çağrılır (deep link desenindeki gibi: kararı uygulama verir).
+    ///
+    /// ```swift
+    /// func userNotificationCenter(_: UNUserNotificationCenter,
+    ///                             didReceive response: UNNotificationResponse) async {
+    ///     Cizeylem.handlePushOpen(response.notification.request.content.userInfo)
+    /// }
+    /// ```
+    ///
+    /// Yükten yalnız `deep_link` anahtarı okunur; başka hiçbir anahtar sözleşmenin parçası
+    /// değildir. Bu sürümde çağrı **olay üretmez**: `$push_opened` sonraki fazda gelir.
+    public static func handlePushOpen(_ userInfo: [AnyHashable: Any]) {
+        pipe.send(.pushOpen(PushToken.deepLink(userInfo)))
+    }
+
     // MARK: - Rıza
 
     /// Kullanıcı rızasını kalıcı olarak yazar.

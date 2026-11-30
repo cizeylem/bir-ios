@@ -215,6 +215,11 @@ actor Core {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         }
         var network: @Sendable () -> String? = { nil }
+        /// APNs ortamı; üretimde sağlama profilinden okunur (`PushToken.current()`).
+        var pushEnvironment: @Sendable () -> PushEnvironment = { PushToken.current() }
+        /// Bildirim izni. Yalnız OKUR; izin ne bu yoldan ne başka bir yoldan İSTENİR
+        /// (spec §5.2).
+        var pushPermission: any PushPermissionReading = SystemPushPermission()
         var consentReadFile: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
         var deviceIdReadFile: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
         var makeTransport: @Sendable (Configuration) -> BatchSending = { config in
@@ -243,6 +248,7 @@ actor Core {
     private let context: ContextProvider
     private let location: LifecycleLocation
     private let attributionStore: AttributionStateStore
+    private let pushTokenStore: PushTokenStore
 
     private var consent = Consent()
     /// Taban adres başına bir gönderici (ingest ve izleme uçları).
@@ -294,6 +300,7 @@ actor Core {
             defaultsSuite: deps.defaultsSuite, readFile: deps.deviceIdReadFile)
         self.identityStore = IdentityStore(platform: deps.platform, defaultsSuite: deps.defaultsSuite)
         self.attributionStore = AttributionStateStore(platform: deps.platform, defaultsSuite: deps.defaultsSuite)
+        self.pushTokenStore = PushTokenStore(platform: deps.platform, defaultsSuite: deps.defaultsSuite)
         self.context = ContextProvider(
             libVersion: Cizeylem.version, platform: deps.platform, device: deps.device,
             app: deps.app, installSource: deps.installSource, network: deps.network)
@@ -645,6 +652,49 @@ actor Core {
         await track("cz_deep_link_opened", params.isEmpty ? nil : params)
     }
 
+    // MARK: - Push
+
+    /// Cihaz belirtecini `$push_token` sistem olayı olarak kuyruğa koyar (spec §7.3).
+    ///
+    /// Olay **yalnız dört durumda** çıkar: ilk kayıt, belirteç değişimi, izin durumu değişimi
+    /// ve `reset()` sonrası ilk çağrı. Her çağrıda ya da her oturumda değil — imza diskte durur.
+    func setPushToken(_ deviceToken: Data) async {
+        guard consent.allowsWrite else { return }
+        let token = PushToken.hex(deviceToken)
+        guard !token.isEmpty else {
+            warn("push belirteci boş, gönderilmedi")
+            return
+        }
+        // İzin SORULMAZ, okunur: iOS'ta izin bir kez sorulur ve yanlış anda sorulursa o
+        // kullanıcı kalıcı kaybedilir. Sorma kararı uygulamanındır (spec §5.2).
+        let signature = PushSignature(
+            token: token,
+            environment: deps.pushEnvironment().rawValue,
+            permission: await deps.pushPermission.current().rawValue)
+        guard pushTokenStore.read() != signature else { return }
+        let props: [String: PropValue] = [
+            "token": .string(signature.token),
+            "environment": .string(signature.environment),
+            "permission": .string(signature.permission),
+        ]
+        // İmza YALNIZ olay gerçekten kuyruğa girdiyse yazılır: yazıp kuyruğa koyamamak
+        // belirteci kalıcı olarak kayıp ederdi (bir daha "değişmiş" sayılmaz).
+        guard await enqueue(name: "$push_token", props: props, eventUserId: nil, extraSet: nil) else {
+            warn("$push_token kuyruğa girmedi; bir sonraki çağrıda yeniden denenecek")
+            return
+        }
+        pushTokenStore.write(signature)
+    }
+
+    /// Bildirime dokunulduğunda çağrılır.
+    ///
+    /// Faz A'da yalnız **sözleşmeyi sabitler**: yükten okunan tek alan `deep_link`'tir
+    /// (çağıranın thread'inde süzülür) ve `$push_opened` olayını faz C yazar. Uydurma bir olay
+    /// üretmek (örneğin `cz_deep_link_opened`) panelde gerçek olmayan bir huni oluştururdu.
+    func handlePushOpen(_ deepLink: String?) async {
+        _ = deepLink
+    }
+
     /// `reset()`: yeni anonim UUID, sunucuya çağrı yok (SPEC §2).
     func reset() async {
         guard consent.allowsWrite else { return }
@@ -664,6 +714,10 @@ actor Core {
         }
         deviceId = fresh
         deviceIdUnavailable = false
+        // Push imzası da düşer: cihaz aynı cihaz ama KİŞİ başka. Aynı belirteç bir sonraki
+        // `setPushToken` çağrısında yeni `distinct_id` ile YENİDEN gönderilir, yoksa cihaz yeni
+        // kişiye hiç bağlanmaz ve hedeflenemez olurdu (spec §5.1 kural 3).
+        pushTokenStore.clear()
         // Oturum da sıfırlanır: yeni kullanıcı eskinin oturumunu sürdürmez.
         session?.reset()
     }
@@ -908,6 +962,10 @@ final class CommandPipe: Sendable {
         case setConsent(Consent)
         case setOptOut(Bool)
         case deepLink(URL)
+        case pushToken(Data)
+        /// Yük `Sendable` değil (`Any` taşır); sözleşmenin okuduğu tek alan çağıranın
+        /// thread'inde süzülür ve sınırı yalnız metin geçer.
+        case pushOpen(String?)
         case flush
         case reset
         /// Okuma sorgusu; yanıtı kendi kapanımıyla taşır. Sıraya girdiği için kendinden önceki
@@ -946,6 +1004,8 @@ final class CommandPipe: Sendable {
             case .setConsent(let c): await core?.setConsent(c)
             case .setOptOut(let v): await core?.setOptOut(v)
             case .deepLink(let url): await core?.handleDeepLink(url)
+            case .pushToken(let data): await core?.setPushToken(data)
+            case .pushOpen(let link): await core?.handlePushOpen(link)
             case .flush: await core?.flush()
             case .reset: await core?.reset()
             case .query(let answer): await answer(core)

@@ -99,12 +99,26 @@ WindowGroup {
 }
 ```
 
+Bildirim belirtecini de SDK'ya siz verirsiniz; SDK izin **istemez**, yalnız durumu okur (iOS'ta izin bir
+kez sorulur, sorma anı sizin akışınıza aittir):
+
+```swift
+func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+    Cizeylem.setPushToken(token)        // ortam (sandbox/production) SDK tarafından okunur
+}
+
+func userNotificationCenter(_: UNUserNotificationCenter,
+                            didReceive response: UNNotificationResponse) async {
+    Cizeylem.handlePushOpen(response.notification.request.content.userInfo)
+}
+```
+
 `initialize` dışındaki hiçbir çağrı `await` istemez ve çağıranı bloklamaz. `initialize` çağrılmadan yapılan
 çağrılar sessizce yok sayılır.
 
 **Genel API:** `Cizeylem.initialize` · `track` · `identify` · `setUserProperties` · `setUserPropertiesOnce` ·
 `addUserProperties` · `unsetUserProperties` · `sendUserProperties` · `setConsent` · `setOptOut` ·
-`handleDeepLink` · `flush` · `reset` · `distinctId()` · `stats()` — ve `Configuration`, `Consent`, `Stats`.
+`handleDeepLink` · `setPushToken` · `handlePushOpen` · `flush` · `reset` · `distinctId()` · `stats()` — ve `Configuration`, `Consent`, `Stats`.
 
 Çalışan bir örnek için [`Samples/`](Samples) (iOS ve tvOS örnek uygulamaları).
 
