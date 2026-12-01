@@ -686,13 +686,16 @@ actor Core {
         pushTokenStore.write(signature)
     }
 
-    /// Bildirime dokunulduğunda çağrılır.
+    /// Bildirime dokunulduğunda çağrılır: dokunma başına bir `$push_opened` (spec `PROTOCOL.md`).
     ///
-    /// Faz A'da yalnız **sözleşmeyi sabitler**: yükten okunan tek alan `deep_link`'tir
-    /// (çağıranın thread'inde süzülür) ve `$push_opened` olayını faz C yazar. Uydurma bir olay
-    /// üretmek (örneğin `cz_deep_link_opened`) panelde gerçek olmayan bir huni oluştururdu.
-    func handlePushOpen(_ deepLink: String?) async {
+    /// Yalnız `run_id` taşır; sunucu başka prop okumaz. `push_run_id` yoksa ya da geçersizse
+    /// (sessiz yoklama, eski bildirim) olay GİTMEZ. `deep_link` işleme davranışı değişmedi:
+    /// bağlantıyı açmak uygulamanın işidir, SDK onu olaya koymaz. Rıza yoksa `enqueue` olayı
+    /// zaten üretmez (diğer sistem olaylarıyla aynı).
+    func handlePushOpen(deepLink: String?, runId: Int64?) async {
         _ = deepLink
+        guard let runId, runId >= 1 else { return }
+        await enqueue(name: "$push_opened", props: ["run_id": .int(runId)], eventUserId: nil, extraSet: nil)
     }
 
     /// `reset()`: yeni anonim UUID, sunucuya çağrı yok (SPEC §2).
@@ -963,9 +966,9 @@ final class CommandPipe: Sendable {
         case setOptOut(Bool)
         case deepLink(URL)
         case pushToken(Data)
-        /// Yük `Sendable` değil (`Any` taşır); sözleşmenin okuduğu tek alan çağıranın
-        /// thread'inde süzülür ve sınırı yalnız metin geçer.
-        case pushOpen(String?)
+        /// Yük `Sendable` değil (`Any` taşır); sözleşmenin okuduğu alanlar (`deep_link`,
+        /// `push_run_id`) çağıranın thread'inde süzülür ve sınırı yalnız değerler geçer.
+        case pushOpen(String?, Int64?)
         case flush
         case reset
         /// Okuma sorgusu; yanıtı kendi kapanımıyla taşır. Sıraya girdiği için kendinden önceki
@@ -1005,7 +1008,7 @@ final class CommandPipe: Sendable {
             case .setOptOut(let v): await core?.setOptOut(v)
             case .deepLink(let url): await core?.handleDeepLink(url)
             case .pushToken(let data): await core?.setPushToken(data)
-            case .pushOpen(let link): await core?.handlePushOpen(link)
+            case .pushOpen(let link, let runId): await core?.handlePushOpen(deepLink: link, runId: runId)
             case .flush: await core?.flush()
             case .reset: await core?.reset()
             case .query(let answer): await answer(core)

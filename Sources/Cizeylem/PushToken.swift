@@ -115,7 +115,7 @@ enum PushToken {
         return nil
     }
 
-    /// Bildirim yükünün SDK sözleşmesine giren **tek** alanı: `deep_link`.
+    /// Bildirim yükünün SDK sözleşmesine giren alanları: `deep_link` ve `push_run_id`.
     ///
     /// APNs'te `aps` dışındaki üst düzey alan, FCM'de `data` anahtarı; iki sağlayıcıda da aynı
     /// ad. Sessiz yoklamanın `silent` anahtarı dâhil başka hiçbir anahtar okunmaz: yoklama
@@ -123,6 +123,26 @@ enum PushToken {
     static func deepLink(_ userInfo: [AnyHashable: Any]) -> String? {
         guard let value = userInfo["deep_link"] as? String, !value.isEmpty else { return nil }
         return value
+    }
+
+    /// Sunucunun koyduğu `push_run_id`. APNs'te üst düzey JSON tamsayısı; sağlamlık için
+    /// sayısal dizge de kabul edilir. Boolean, kesirli sayı, sayısal olmayan dizge ve < 1 değer
+    /// `nil` döner (olay gitmez).
+    static func runId(_ userInfo: [AnyHashable: Any]) -> Int64? {
+        let id: Int64?
+        switch userInfo["push_run_id"] {
+        case let n as NSNumber:
+            // JSON'daki true/false da NSNumber olarak gelir; tamsayı değildir.
+            guard CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue == n.doubleValue.rounded(),
+                  abs(n.doubleValue) < 9.0e18 else { return nil }
+            id = n.int64Value
+        case let s as String:
+            id = Int64(s)
+        default:
+            id = nil
+        }
+        guard let id, id >= 1 else { return nil }
+        return id
     }
 }
 

@@ -113,6 +113,9 @@ func userNotificationCenter(_: UNUserNotificationCenter,
 }
 ```
 
+`handlePushOpen` dokunma başına bir `$push_opened` olayı (`run_id`) gönderir; yükten yalnız `deep_link` ve
+sunucunun koyduğu `push_run_id` okunur. `push_run_id` yoksa (sessiz mesaj, eski bildirim) olay gitmez.
+
 `initialize` dışındaki hiçbir çağrı `await` istemez ve çağıranı bloklamaz. `initialize` çağrılmadan yapılan
 çağrılar sessizce yok sayılır.
 

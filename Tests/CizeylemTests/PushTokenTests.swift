@@ -335,14 +335,79 @@ final class PushTokenTests: XCTestCase {
         XCTAssertNil(PushToken.deepLink([:]))
     }
 
-    func testHandlePushOpen_OlayUretmez() async {
-        // Faz A yalnız sözleşmeyi sabitler; `$push_opened` olayını faz C yazar.
+    private func open(_ core: Core, _ info: [AnyHashable: Any]) async {
+        await core.handlePushOpen(deepLink: PushToken.deepLink(info), runId: PushToken.runId(info))
+    }
+
+    private func opened(_ net: PushNet) async -> [(name: String, props: [String: String])] {
+        await net.events.filter { $0.name == "$push_opened" }
+    }
+
+    func testPushOpened_TamsayiRunId() async {
         let net = PushNet()
         let core = await started(net)
-        await core.handlePushOpen(PushToken.deepLink(["aps": ["alert": "merhaba"], "deep_link": "example://x"]))
+        await open(core, ["aps": ["alert": "x"], "push_run_id": 42, "deep_link": "example://x"])
         await core.flush()
-        let events = await net.events
-        XCTAssertTrue(events.isEmpty, "bu fazda bildirim açılışı olay üretmez")
+        let e = await opened(net)
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e.first?.props, ["run_id": "42"], "props'ta yalnız run_id")
+    }
+
+    func testPushOpened_SayisalDizgeKabulEdilir() async {
+        let net = PushNet()
+        let core = await started(net)
+        await open(core, ["push_run_id": "42"])
+        await core.flush()
+        let e = await opened(net)
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e.first?.props["run_id"], "42")
+    }
+
+    func testPushOpened_RunIdYokyaDaGecersizseOlayYok() async {
+        let net = PushNet()
+        let core = await started(net)
+        let bad: [[AnyHashable: Any]] = [
+            [:], ["aps": ["alert": "x"]], ["push_run_id": "abc"], ["push_run_id": 0],
+            ["push_run_id": -1], ["push_run_id": "0"], ["push_run_id": ""], ["push_run_id": 4.5],
+            ["push_run_id": true], ["push_run_id": ["a": 1]],
+        ]
+        for info in bad { await open(core, info) }
+        await core.flush()
+        let e = await opened(net)
+        XCTAssertTrue(e.isEmpty, "geçersiz push_run_id olay üretmez")
+    }
+
+    func testPushOpened_DeepLinkOkumasiBozulmadi() async {
+        XCTAssertEqual(PushToken.deepLink(["push_run_id": 7, "deep_link": "example://x"]), "example://x")
+        XCTAssertNil(PushToken.deepLink(["push_run_id": 7]))
+        XCTAssertEqual(PushToken.runId(["push_run_id": 7, "deep_link": "example://x"]), 7)
+    }
+
+    func testPushOpened_RizaYoksaOlayYok() async {
+        let net = PushNet()
+        let c = core(net)
+        await c.start()
+        await open(c, ["push_run_id": 42])
+        await c.flush()
+        let e = await opened(net)
+        XCTAssertTrue(e.isEmpty)
+    }
+
+    func testPushOpened_InsertIdYenidenGonderimdeDegismez() async {
+        // Satır kuyruğa bir kez yazılır; aynı dizge yeniden gönderilir (mevcut kuyruk mekanizması).
+        let net = PushNet()
+        let core = await started(net)
+        await open(core, ["push_run_id": 42])
+        await core.flush()
+        await core.flush()
+        let bodies = await net.bodies
+        let ids = bodies.compactMap { b -> [String]? in
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(b.utf8))) as? [String: Any],
+                  let l = o["events"] as? [[String: Any]] else { return nil }
+            return l.filter { $0["event"] as? String == "$push_opened" }.compactMap { $0["insert_id"] as? String }
+        }.flatMap { $0 }
+        XCTAssertEqual(ids.count, 1, "olay tek kez gider")
+        XCTAssertFalse(ids[0].isEmpty)
     }
 
     func testFacadeInitializeOncesiCokmez() {
