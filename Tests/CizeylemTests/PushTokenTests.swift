@@ -51,6 +51,24 @@ private actor FakePermission: PushPermissionReading {
     func requestAuthorization() { requests += 1 }
 }
 
+/// İlk gönderimi `.retry` ile reddeden, sonrasını kabul eden sahte ağ.
+private actor FlakyNet: BatchSending {
+    private var calls = 0
+    private var bodies: [String] = []
+    func send(body: String) async -> (Outcome, retryAfter: Double?) {
+        calls += 1
+        bodies.append(body)
+        return calls == 1 ? (.retry, 0) : (.ok, nil)
+    }
+    func insertIds(of name: String) -> [String] {
+        bodies.flatMap { b -> [String] in
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(b.utf8))) as? [String: Any],
+                  let l = o["events"] as? [[String: Any]] else { return [] }
+            return l.filter { $0["event"] as? String == name }.compactMap { $0["insert_id"] as? String }
+        }
+    }
+}
+
 final class PushTokenTests: XCTestCase {
     private var root: URL!
     private var suite: String!
@@ -71,7 +89,7 @@ final class PushTokenTests: XCTestCase {
     private var lifeURL: URL { root.appendingPathComponent("life") }
 
     private func core(
-        _ net: PushNet,
+        _ net: any BatchSending,
         permission: FakePermission = FakePermission(.authorized),
         environment: PushEnvironment = .production
     ) -> Core {
@@ -367,7 +385,7 @@ final class PushTokenTests: XCTestCase {
         let net = PushNet()
         let core = await started(net)
         let bad: [[AnyHashable: Any]] = [
-            [:], ["aps": ["alert": "x"]], ["push_run_id": "abc"], ["push_run_id": 0],
+            [:], ["aps": ["alert": "x"]], ["push_run_id": "abc"], ["push_run_id": "+5"], ["push_run_id": " 5"], ["push_run_id": "-1"], ["push_run_id": 0],
             ["push_run_id": -1], ["push_run_id": "0"], ["push_run_id": ""], ["push_run_id": 4.5],
             ["push_run_id": true], ["push_run_id": ["a": 1]],
         ]
@@ -393,21 +411,53 @@ final class PushTokenTests: XCTestCase {
         XCTAssertTrue(e.isEmpty)
     }
 
-    func testPushOpened_InsertIdYenidenGonderimdeDegismez() async {
-        // Satır kuyruğa bir kez yazılır; aynı dizge yeniden gönderilir (mevcut kuyruk mekanizması).
+    func testPushOpened_RunIdJsonSayisiOlarakYazilir() async {
         let net = PushNet()
         let core = await started(net)
+        await open(core, ["push_run_id": "42"])
+        await core.flush()
+        let raw = await net.bodies.joined()
+        XCTAssertTrue(raw.contains("\"run_id\":42"), "run_id tırnaksız JSON sayısı olmalı: \(raw)")
+        XCTAssertFalse(raw.contains("\"run_id\":\"42\""))
+    }
+
+    func testPushOpened_KamuYolundanCommandPipeIleCoreaGider() async {
+        let net = PushNet()
+        var d = Core.Dependencies()
+        d.platform = Platform(
+            name: "ios", queueDirectory: queueDir, maxEvents: 1000, maxBytes: 5 * 1024 * 1024, flushAt: 30)
+        d.defaultsSuite = suite
+        try? Data("{}".utf8).write(to: lifeURL)
+        d.lifecycle = LifecycleLocation(url: lifeURL, usesDefaults: false)
+        d.amplitudeLibraryDirectory = root.appendingPathComponent("amp")
+        d.makeTransport = { _ in net }
+        let pipe = CommandPipe()
+        pipe.send(.start(Configuration(writeKey: "ck_w_test", flushInterval: 0, legacyAmplitude: false), d))
+        pipe.send(.setConsent(Consent(analytics: true)))
+        // Cizeylem.handlePushOpen'ın gövdesi: süzgeçler + komut.
+        let info: [AnyHashable: Any] = ["push_run_id": 42, "deep_link": "example://x"]
+        pipe.send(.pushOpen(PushToken.deepLink(info), PushToken.runId(info)))
+        pipe.send(.flush)
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+            pipe.send(.query { _ in k.resume() })
+        }
+        let e = await opened(net)
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e.first?.props, ["run_id": "42"])
+    }
+
+    func testPushOpened_AgHatasiSonrasiYenidenGonderimdeInsertIdAyni() async {
+        let net = FlakyNet()
+        let core = core(net)
+        await core.start()
+        await core.setConsent(Consent(analytics: true))
         await open(core, ["push_run_id": 42])
+        await core.flush()   // 1. deneme: .retry
         await core.flush()
         await core.flush()
-        let bodies = await net.bodies
-        let ids = bodies.compactMap { b -> [String]? in
-            guard let o = (try? JSONSerialization.jsonObject(with: Data(b.utf8))) as? [String: Any],
-                  let l = o["events"] as? [[String: Any]] else { return nil }
-            return l.filter { $0["event"] as? String == "$push_opened" }.compactMap { $0["insert_id"] as? String }
-        }.flatMap { $0 }
-        XCTAssertEqual(ids.count, 1, "olay tek kez gider")
-        XCTAssertFalse(ids[0].isEmpty)
+        let ids = await net.insertIds(of: "$push_opened")
+        XCTAssertGreaterThanOrEqual(ids.count, 2, "ilk deneme başarısız, yeniden gönderilmiş olmalı: \(ids)")
+        XCTAssertEqual(Set(ids).count, 1, "yeniden gönderimde insert_id değişmez")
     }
 
     func testFacadeInitializeOncesiCokmez() {

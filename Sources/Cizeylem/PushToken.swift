@@ -137,7 +137,8 @@ enum PushToken {
                   abs(n.doubleValue) < 9.0e18 else { return nil }
             id = n.int64Value
         case let s as String:
-            id = Int64(s)
+            // Yalnız 0-9: "+5", " 5", "-1" reddedilir (Android ile aynı).
+            id = (!s.isEmpty && s.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }) ? Int64(s) : nil
         default:
             id = nil
         }

@@ -109,12 +109,18 @@ func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceTo
 
 func userNotificationCenter(_: UNUserNotificationCenter,
                             didReceive response: UNNotificationResponse) async {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
     Cizeylem.handlePushOpen(response.notification.request.content.userInfo)
 }
 ```
 
 `handlePushOpen` dokunma başına bir `$push_opened` olayı (`run_id`) gönderir; yükten yalnız `deep_link` ve
 sunucunun koyduğu `push_run_id` okunur. `push_run_id` yoksa (sessiz mesaj, eski bildirim) olay gitmez.
+
+**Çağıran kuralı:** SDK dokunmayı tekilleştirmez; dokunma başına bir kez çağırın ve yalnız varsayılan
+eylemde (`UNNotificationDefaultActionIdentifier`). Soğuk açılışta iOS dokunmayı `didReceive` ile zaten
+iletir; `launchOptions[.remoteNotification]` yolundan ayrıca çağırmayın, iki yol çift olay üretir.
+`$push_opened` yalnız `handlePushOpen`'dan üretilir; `track("$push_opened")` sözleşme dışıdır.
 
 `initialize` dışındaki hiçbir çağrı `await` istemez ve çağıranı bloklamaz. `initialize` çağrılmadan yapılan
 çağrılar sessizce yok sayılır.

@@ -130,6 +130,7 @@ public enum Cizeylem {
     /// ```swift
     /// func userNotificationCenter(_: UNUserNotificationCenter,
     ///                             didReceive response: UNNotificationResponse) async {
+    ///     guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
     ///     Cizeylem.handlePushOpen(response.notification.request.content.userInfo)
     /// }
     /// ```
@@ -137,7 +138,13 @@ public enum Cizeylem {
     /// Dokunma başına bir `$push_opened` olayı gönderir (`props: { run_id }`). Yükten yalnız
     /// `deep_link` ve `push_run_id` okunur; başka hiçbir anahtar sözleşmenin parçası değildir.
     /// `push_run_id` (tamsayı ya da sayısal dizge, >= 1) yoksa olay gitmez (sessiz mesaj, eski
-    /// bildirim). `initialize` öncesi çağrı, diğer çağrılar gibi sessizce yok sayılır.
+    /// bildirim).
+    ///
+    /// **Çağıran kuralı:** dokunma başına BİR kez çağırın; SDK tekilleştirmez. Yalnız
+    /// `response.actionIdentifier == UNNotificationDefaultActionIdentifier` iken çağırın (özel
+    /// eylem düğmeleri ve kapatma dokunma sayılmaz). Soğuk açılışta iOS dokunmayı `didReceive`
+    /// ile zaten iletir; `launchOptions[.remoteNotification]` yolundan AYRICA çağırmayın, iki
+    /// yol çift olay demektir. `initialize` öncesi çağrı, diğer çağrılar gibi sessizce yok sayılır.
     public static func handlePushOpen(_ userInfo: [AnyHashable: Any]) {
         pipe.send(.pushOpen(PushToken.deepLink(userInfo), PushToken.runId(userInfo)))
     }

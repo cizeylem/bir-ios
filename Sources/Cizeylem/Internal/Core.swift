@@ -688,12 +688,17 @@ actor Core {
 
     /// Bildirime dokunulduğunda çağrılır: dokunma başına bir `$push_opened` (spec `PROTOCOL.md`).
     ///
+    /// SDK `$push_opened` olayını YALNIZ buradan üretir. Kamu `track` `$` önekli olay adını
+    /// engellemez (yalnız prop anahtarları süzülür), ama bu adı uygulamanın göndermesi
+    /// sözleşme dışıdır: sunucu beyaz listeye ve tur doğrulamasına güvenir.
+    /// Dokunma başına tekillik SDK'da YOK: çağıran dokunma başına bir kez çağırmalıdır
+    /// (README'deki kural).
+    ///
     /// Yalnız `run_id` taşır; sunucu başka prop okumaz. `push_run_id` yoksa ya da geçersizse
     /// (sessiz yoklama, eski bildirim) olay GİTMEZ. `deep_link` işleme davranışı değişmedi:
     /// bağlantıyı açmak uygulamanın işidir, SDK onu olaya koymaz. Rıza yoksa `enqueue` olayı
     /// zaten üretmez (diğer sistem olaylarıyla aynı).
-    func handlePushOpen(deepLink: String?, runId: Int64?) async {
-        _ = deepLink
+    func handlePushOpen(deepLink _: String?, runId: Int64?) async {
         guard let runId, runId >= 1 else { return }
         await enqueue(name: "$push_opened", props: ["run_id": .int(runId)], eventUserId: nil, extraSet: nil)
     }
