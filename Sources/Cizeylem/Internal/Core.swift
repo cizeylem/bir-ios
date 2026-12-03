@@ -251,6 +251,10 @@ actor Core {
     private let pushTokenStore: PushTokenStore
 
     private var consent = Consent()
+    /// Rıza yazmaya izin vermezken gelen APNs belirteci. YALNIZ bellekte: diske yazılmaz, gönderilmez.
+    /// Uygulamalar rızayı çoğu zaman `initialize`'dan sonra verir; belirteç ise açılışta bir kez gelir.
+    /// Rıza açılınca gönderilir; açık bir "hayır" (`setConsent` ile kapatma) onu atar.
+    private var pendingPushToken: Data?
     /// Taban adres başına bir gönderici (ingest ve izleme uçları).
     private var attributionSenders: [URL: AttributionSending] = [:]
     private var started = false
@@ -531,7 +535,12 @@ actor Core {
         }
         if next.allowsWrite {
             await enable()
+            if let token = pendingPushToken {
+                pendingPushToken = nil
+                await setPushToken(token)
+            }
         } else {
+            pendingPushToken = nil
             // Önceki rıza da kapalı olsa silinir: bu AÇIK bir "rıza yok" beyanıdır ve bir okuma
             // hatasından sonra kalmış olabilecek kayıtları da götürmesi gerekir. `previous`
             // yalnız "unutulacak bir şey var mıydı" sorusu için taşınır (bkz. `erase`).
@@ -659,7 +668,11 @@ actor Core {
     /// Olay **yalnız dört durumda** çıkar: ilk kayıt, belirteç değişimi, izin durumu değişimi
     /// ve `reset()` sonrası ilk çağrı. Her çağrıda ya da her oturumda değil — imza diskte durur.
     func setPushToken(_ deviceToken: Data) async {
-        guard consent.allowsWrite else { return }
+        guard consent.allowsWrite else {
+            // Düşürülmez: rıza sonra gelirse gönderilir (bkz. `pendingPushToken`, `setConsent`).
+            pendingPushToken = deviceToken
+            return
+        }
         let token = PushToken.hex(deviceToken)
         guard !token.isEmpty else {
             warn("push belirteci boş, gönderilmedi")
@@ -958,6 +971,9 @@ actor Core {
 /// `AsyncStream` tüketicisi hem sırayı hem de "ana thread'e senkron sıçrama yok" kuralını
 /// korur: çağıran yalnız `yield` eder, hiçbir şey beklemez.
 final class CommandPipe: Sendable {
+    /// `initialize` öncesi tutulan dokunma sayısının üst sınırı (bkz. `run`).
+    static let pendingPushOpenLimit = 8
+
     enum Command: Sendable {
         case start(Configuration, Core.Dependencies)
         case track(String, [String: PropValue]?)
@@ -994,6 +1010,13 @@ final class CommandPipe: Sendable {
     private static func run(_ stream: AsyncStream<Command>) async {
         // Değişken durum yalnız bu görevin yerel değişkeni: kilit ya da `@unchecked` gerekmez.
         var core: Core?
+        // `initialize` öncesi gelen push çağrıları. Öteki çağrılar o anda düşer (kamu sözleşmesi), ama
+        // bu ikisi düşemez: APNs belirteci ve soğuk açılıştaki dokunma, analitiği geç başlatan (rıza,
+        // ATT, splash) her uygulamada `initialize`'dan ÖNCE gelir ve her açılışta aynı yarış olur —
+        // belirteç hiç ulaşmazdı. Belirteçten yalnız en sonuncusu anlamlı; dokunmalar sırayla,
+        // sınırlı sayıda. Rıza yine çekirdekte uygulanır (dokunma rızasızsa düşer).
+        var pendingPushToken: Data?
+        var pendingPushOpens: [(deepLink: String?, runId: Int64?)] = []
         for await command in stream {
             switch command {
             case .start(let config, let deps):
@@ -1002,6 +1025,14 @@ final class CommandPipe: Sendable {
                 let fresh = Core(config: config, deps: deps)
                 core = fresh
                 await fresh.start()
+                if let token = pendingPushToken {
+                    pendingPushToken = nil
+                    await fresh.setPushToken(token)
+                }
+                for open in pendingPushOpens {
+                    await fresh.handlePushOpen(deepLink: open.deepLink, runId: open.runId)
+                }
+                pendingPushOpens = []
             case .track(let name, let props): await core?.track(name, props)
             case .identify(let id, let props): await core?.identify(id, props)
             case .setUserProperties(let p): await core?.setUserProperties(p)
@@ -1012,8 +1043,18 @@ final class CommandPipe: Sendable {
             case .setConsent(let c): await core?.setConsent(c)
             case .setOptOut(let v): await core?.setOptOut(v)
             case .deepLink(let url): await core?.handleDeepLink(url)
-            case .pushToken(let data): await core?.setPushToken(data)
-            case .pushOpen(let link, let runId): await core?.handlePushOpen(deepLink: link, runId: runId)
+            case .pushToken(let data):
+                if let core {
+                    await core.setPushToken(data)
+                } else {
+                    pendingPushToken = data
+                }
+            case .pushOpen(let link, let runId):
+                if let core {
+                    await core.handlePushOpen(deepLink: link, runId: runId)
+                } else if pendingPushOpens.count < Self.pendingPushOpenLimit {
+                    pendingPushOpens.append((link, runId))
+                }
             case .flush: await core?.flush()
             case .reset: await core?.reset()
             case .query(let answer): await answer(core)

@@ -10,7 +10,10 @@ import AppKit
 /// Tasarım kuralları:
 /// - `initialize` dışındaki hiçbir çağrı `await` istemez ve hiçbiri çağıranı bloklamaz:
 ///   her çağrı tek bir sıraya (`CommandPipe`) girer, iş `actor Core`'da yapılır.
-/// - `initialize` çağrılmadan yapılan çağrılar **sessizce yok sayılır**; çökme yok.
+/// - `initialize` çağrılmadan yapılan çağrılar **sessizce yok sayılır**; çökme yok. İki istisna:
+///   `setPushToken` (en sonuncusu) ve `handlePushOpen` (ilk 8 dokunma) tutulur ve `initialize`
+///   sonrası iletilir — APNs belirteci ve soğuk açılıştaki dokunma, analitiği geç başlatan
+///   uygulamada `initialize`'dan önce gelir. Rıza yine uygulanır.
 /// - Üç rıza anahtarı da **varsayılan kapalıdır**: `setConsent` çağrılmadan ne kalıcı kimlik
 ///   yazılır ne de event gönderilir.
 public enum Cizeylem {
@@ -121,6 +124,9 @@ public enum Cizeylem {
     ///
     /// Olay yalnız gerçekten yeni bir bilgi varsa gider: ilk kayıt, belirteç değişimi, izin
     /// değişimi ve `reset()` sonrası ilk çağrı.
+    ///
+    /// `initialize`'dan ve rızadan ÖNCE çağrılabilir: belirteç (en sonuncusu) tutulur, SDK başlayıp
+    /// rıza yazmaya izin verince gönderilir. Rıza gelene dek yalnız bellekte durur; açık bir ret atar.
     public static func setPushToken(_ deviceToken: Data) {
         pipe.send(.pushToken(deviceToken))
     }
@@ -144,7 +150,8 @@ public enum Cizeylem {
     /// `response.actionIdentifier == UNNotificationDefaultActionIdentifier` iken çağırın (özel
     /// eylem düğmeleri ve kapatma dokunma sayılmaz). Soğuk açılışta iOS dokunmayı `didReceive`
     /// ile zaten iletir; `launchOptions[.remoteNotification]` yolundan AYRICA çağırmayın, iki
-    /// yol çift olay demektir. `initialize` öncesi çağrı, diğer çağrılar gibi sessizce yok sayılır.
+    /// yol çift olay demektir. `initialize` öncesi çağrı (soğuk açılışta olağan) tutulur ve SDK başlayınca
+    /// iletilir (ilk 8 dokunma); rıza yazmaya izin vermiyorsa dokunma yazılmaz.
     public static func handlePushOpen(_ userInfo: [AnyHashable: Any]) {
         pipe.send(.pushOpen(PushToken.deepLink(userInfo), PushToken.runId(userInfo)))
     }

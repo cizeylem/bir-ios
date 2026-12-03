@@ -123,7 +123,11 @@ iletir; `launchOptions[.remoteNotification]` yolundan ayrıca çağırmayın, ik
 `$push_opened` yalnız `handlePushOpen`'dan üretilir; `track("$push_opened")` sözleşme dışıdır.
 
 `initialize` dışındaki hiçbir çağrı `await` istemez ve çağıranı bloklamaz. `initialize` çağrılmadan yapılan
-çağrılar sessizce yok sayılır.
+çağrılar sessizce yok sayılır — **push hariç:** `setPushToken` ve `handlePushOpen`, analitiği geç (rıza
+ekranı, ATT ya da splash sonrası) başlatan uygulamalarda `initialize`'dan önce gelir; SDK belirtecin en
+sonuncusunu ve ilk 8 dokunmayı tutar, `initialize` sonrası iletir. Rıza yine uygulanır: belirteç rıza gelene
+dek yalnız bellekte bekler (diske yazılmaz, gönderilmez), açık bir ret onu atar; rıza yokken yapılmış dokunma
+yazılmaz. Yani uygulama bu iki çağrıyı **ne zaman başlattığını düşünmeden** doğrudan çağırabilir.
 
 **Genel API:** `Cizeylem.initialize` · `track` · `identify` · `setUserProperties` · `setUserPropertiesOnce` ·
 `addUserProperties` · `unsetUserProperties` · `sendUserProperties` · `setConsent` · `setOptOut` ·

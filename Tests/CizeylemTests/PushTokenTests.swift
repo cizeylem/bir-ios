@@ -464,4 +464,124 @@ final class PushTokenTests: XCTestCase {
         Cizeylem.setPushToken(Data([0x01, 0x02]))
         Cizeylem.handlePushOpen(["aps": ["alert": "x"]])
     }
+
+    // MARK: - Başlatma ve rıza öncesi push çağrıları
+    //
+    // Uygulamalar analitiği çoğu zaman geç başlatır (rıza ekranı, ATT, splash). APNs belirteci ve
+    // soğuk açılıştaki dokunma ondan ÖNCE gelir. Eskiden bu çağrılar sessizce düşüyordu: her
+    // açılışta aynı yarış olduğu için belirteç HİÇ ulaşmıyordu (gerçek bir TestFlight kurulumunda
+    // görüldü). SDK onları başlayana dek tutar; belirteç rıza gelene dek de bellekte bekler.
+
+    private func pipeDeps(_ net: PushNet) -> Core.Dependencies {
+        var d = Core.Dependencies()
+        d.platform = Platform(
+            name: "ios", queueDirectory: queueDir, maxEvents: 1000, maxBytes: 5 * 1024 * 1024, flushAt: 30)
+        d.defaultsSuite = suite
+        try? Data("{}".utf8).write(to: lifeURL)
+        d.lifecycle = LifecycleLocation(url: lifeURL, usesDefaults: false)
+        d.amplitudeLibraryDirectory = root.appendingPathComponent("amp")
+        d.makeTransport = { _ in net }
+        d.pushEnvironment = { .production }
+        d.pushPermission = FakePermission(.authorized)
+        return d
+    }
+
+    private var testConfig: Configuration {
+        Configuration(writeKey: "ck_w_test", flushInterval: 0, legacyAmplitude: false)
+    }
+
+    /// Hattaki her komut işlenene dek bekler.
+    private func drain(_ pipe: CommandPipe) async {
+        pipe.send(.flush)
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+            pipe.send(.query { _ in k.resume() })
+        }
+    }
+
+    /// Önceki bir süreçte rıza vermiş kullanıcı: rıza diske yazılır, sonraki başlatma onu okur.
+    private func persistConsent() async {
+        let c = core(PushNet())
+        await c.start()
+        await c.setConsent(Consent(analytics: true))
+    }
+
+    func testBaslatmaOncesiBelirtec_BaslayipRizaGelinceGider_YalnizSonuncusu() async {
+        let net = PushNet()
+        let pipe = CommandPipe()
+        pipe.send(.pushToken(Data(repeating: 0x0a, count: 32)))
+        pipe.send(.pushToken(Data(repeating: 0x0b, count: 32)))
+        // Podbee'nin sırası: initialize, sonra rıza.
+        pipe.send(.start(testConfig, pipeDeps(net)))
+        pipe.send(.setConsent(Consent(analytics: true)))
+        await drain(pipe)
+        let events = await net.pushEvents
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.props["token"], String(repeating: "0b", count: 32))
+    }
+
+    func testRizaOncesiBelirtec_BellekteBekler_RizaGelinceGider() async {
+        let net = PushNet()
+        let c = core(net)
+        await c.start()
+        await c.setPushToken(Data(repeating: 0x0c, count: 32))
+        await c.flush()
+        let before = await net.pushEvents
+        XCTAssertTrue(before.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: queueDir.appendingPathComponent("push_token").path),
+                       "rıza yokken diske iz yok; bekleme yalnız bellekte")
+        await c.setConsent(Consent(analytics: true))
+        await c.flush()
+        let after = await net.pushEvents
+        XCTAssertEqual(after.map { $0.props["token"] }, [String(repeating: "0c", count: 32)])
+    }
+
+    func testRizaReddi_BekleyenBelirteciAtar() async {
+        let net = PushNet()
+        let c = core(net)
+        await c.start()
+        await c.setPushToken(Data(repeating: 0x0d, count: 32))
+        await c.setConsent(Consent()) // açık "hayır"
+        await c.setConsent(Consent(analytics: true))
+        await c.flush()
+        let events = await net.pushEvents
+        XCTAssertTrue(events.isEmpty, "reddedilmiş rızadan önce gelen belirteç sonradan gönderilmez")
+    }
+
+    func testBaslatmaOncesiDokunma_RizasiOlanKullanicidaGider() async {
+        await persistConsent()
+        let net = PushNet()
+        let pipe = CommandPipe()
+        // Soğuk açılış: dokunma, uygulama analitiği başlatmadan gelir.
+        pipe.send(.pushOpen(nil, 42))
+        pipe.send(.start(testConfig, pipeDeps(net)))
+        await drain(pipe)
+        let e = await opened(net)
+        XCTAssertEqual(e.map { $0.props }, [["run_id": "42"]])
+    }
+
+    func testBaslatmaOncesiDokunma_RizaYoksaGitmez() async {
+        let net = PushNet()
+        let pipe = CommandPipe()
+        pipe.send(.pushOpen(nil, 42))
+        pipe.send(.start(testConfig, pipeDeps(net)))
+        pipe.send(.setConsent(Consent(analytics: true)))
+        await drain(pipe)
+        let e = await opened(net)
+        XCTAssertTrue(e.isEmpty, "rıza yokken yapılmış dokunma, rıza sonradan gelse de yazılmaz")
+    }
+
+    func testBaslatmaOncesiDokunmalar_SinirliTutulur() async {
+        await persistConsent()
+        let net = PushNet()
+        let pipe = CommandPipe()
+        for run in 1...(CommandPipe.pendingPushOpenLimit + 3) {
+            pipe.send(.pushOpen(nil, Int64(run)))
+        }
+        pipe.send(.start(testConfig, pipeDeps(net)))
+        await drain(pipe)
+        let e = await opened(net)
+        XCTAssertEqual(e.compactMap { $0.props["run_id"] },
+                       (1...CommandPipe.pendingPushOpenLimit).map(String.init),
+                       "ilk dokunmalar sırayla gider, sınırın ötesi düşer")
+    }
 }
