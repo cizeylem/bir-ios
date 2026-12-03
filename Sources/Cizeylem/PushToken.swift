@@ -2,6 +2,11 @@ import Foundation
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - Ortam
 
@@ -121,8 +126,18 @@ enum PushToken {
     /// ad. Sessiz yoklamanın `silent` anahtarı dâhil başka hiçbir anahtar okunmaz: yoklama
     /// kullanıcıya hiçbir şey göstermemeli ve uygulamada hiçbir iş tetiklememeli (spec §5.2).
     static func deepLink(_ userInfo: [AnyHashable: Any]) -> String? {
-        guard let value = userInfo["deep_link"] as? String, !value.isEmpty else { return nil }
-        return value
+        // Sessiz yoklama (`silent` = 1) yok sayılır: yoklama kullanıcıya hiçbir şey göstermemeli
+        // ve uygulamada hiçbir iş tetiklememeli. Sayı ya da dizge gelebilir.
+        if let silent = userInfo["silent"], PushToken.isOne(silent) { return nil }
+        guard let value = userInfo["deep_link"] as? String else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func isOne(_ value: Any) -> Bool {
+        if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.int64Value == 1 }
+        if let s = value as? String { return s == "1" }
+        return false
     }
 
     /// Sunucunun koyduğu `push_run_id`. APNs'te üst düzey JSON tamsayısı; sağlamlık için
@@ -216,5 +231,60 @@ struct PushTokenStore: Sendable {
             return
         }
         try? FileManager.default.removeItem(at: file)
+    }
+}
+
+// MARK: - Bildirimden gelen link
+
+/// Dokunulan bildirimin linkini **uygulamaya** ulaştıran yol.
+///
+/// SDK yönlendirmez, yalnız iletir: hedefi uygulama bilir. Olay da yazmaz — `$push_opened`
+/// dokunmanın kendi olayıdır, `cz_deep_link_opened` ise uygulamanın kendi deep link işleyicisinden
+/// gelir; ikisini de buradan yazmak aynı açılışı çift sayardı.
+enum PushOpen {
+    /// Açılabilir OLMAYAN şemalar. Link sunucudan (kampanya alanından) gelir; uygulamanın içini
+    /// okuyan ya da betik çalıştıran bir şemayı bildirimden açmak, bildirimi yetki yükseltme
+    /// aracına çevirirdi. Liste `bir-android` ile aynıdır.
+    private static let blocked: Set<String> = [
+        "javascript", "file", "content", "intent", "data", "about", "jar",
+    ]
+
+    /// Şema sözdizimi (RFC 3986): harfle başlar, harf/rakam/`+`/`-`/`.` ile sürer; ardından
+    /// boş olmayan bir gövde gelir.
+    static func routable(_ link: String) -> Bool {
+        guard let colon = link.firstIndex(of: ":"), colon != link.startIndex else { return false }
+        let scheme = link[link.startIndex..<colon].lowercased()
+        guard link.index(after: colon) < link.endIndex else { return false }
+        guard !blocked.contains(scheme), let first = scheme.first, first.isLetter else { return false }
+        return scheme.allSatisfy { $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." }
+    }
+
+    /// Uygulamanın `Info.plist`'te bildirdiği KENDİ URL şemaları (`CFBundleURLTypes`), küçük harfli.
+    ///
+    /// Android'in `setPackage` kuralının iOS karşılığı: işleyici verilmemişse link yalnız bu
+    /// listedeki bir şemayla açılır, yani bildirim yükü uygulamayı yabancı bir hedefe
+    /// (tarayıcı, başka uygulama) yönlendiremez. iOS'ta "yalnız kendi uygulamam" diyen bir açma
+    /// API'si yok; en yakın karşılık bu.
+    static func declaredSchemes(bundle: Bundle = .main) -> Set<String> {
+        guard let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] else {
+            return []
+        }
+        var out: Set<String> = []
+        for type in types {
+            for scheme in (type["CFBundleURLSchemes"] as? [String] ?? []) where !scheme.isEmpty {
+                out.insert(scheme.lowercased())
+            }
+        }
+        return out
+    }
+
+    /// İşleyici verilmediğinde kullanılan açma yolu. Ana aktörde çalışır.
+    @MainActor
+    static func open(_ url: URL) {
+        #if canImport(UIKit) && !os(watchOS) && !os(macOS)
+        UIApplication.shared.open(url)
+        #elseif canImport(AppKit)
+        NSWorkspace.shared.open(url)
+        #endif
     }
 }

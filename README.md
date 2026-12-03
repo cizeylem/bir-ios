@@ -114,8 +114,26 @@ func userNotificationCenter(_: UNUserNotificationCenter,
 }
 ```
 
-`handlePushOpen` dokunma başına bir `$push_opened` olayı (`run_id`) gönderir; yükten yalnız `deep_link` ve
-sunucunun koyduğu `push_run_id` okunur. `push_run_id` yoksa (sessiz mesaj, eski bildirim) olay gitmez.
+`handlePushOpen` iki iş yapar: yükteki `deep_link`'i uygulamanın yönlendirmesine verir ve dokunma başına bir
+`$push_opened` olayı (`run_id`) gönderir. Yükten yalnız `deep_link`, sunucunun koyduğu `push_run_id` ve
+`silent` okunur. `push_run_id` yoksa (sessiz mesaj, eski bildirim) olay gitmez — **ama link yine açılır:**
+kullanıcının dokunduğu sayfaya gitmesi ölçüm değildir, rızaya da bağlı değildir. Sessiz yoklamada
+(`silent` = 1) hiçbir şey açılmaz.
+
+Linki nereye verdiği `Configuration.pushOpenHandler`'a bağlıdır:
+
+```swift
+Cizeylem.initialize(Configuration(
+    writeKey: "ck_w_…",
+    pushOpenHandler: { url in router.open(url) }   // ana aktörde çağrılır
+))
+```
+
+İşleyici verilmezse SDK linki yalnız uygulamanın `Info.plist`'te bildirdiği **kendi** URL şemalarından
+(`CFBundleURLTypes`) biriyse açar; başka bir hedef (başka uygulama, tarayıcı) açılmaz, yani bildirim yükü
+uygulamayı yabancı bir yere götüremez. Evrensel bağlantı (`https://…`) ya da kendi yönlendiricisi olan
+uygulama `pushOpenHandler` verir; SDK hedefi yorumlamaz, URL'i değiştirmez ve açılış için olay yazmaz
+(`cz_deep_link_opened` uygulamanın kendi deep link işleyicisinden gelir).
 
 **Çağıran kuralı:** SDK dokunmayı tekilleştirmez; dokunma başına bir kez çağırın ve yalnız varsayılan
 eylemde (`UNNotificationDefaultActionIdentifier`). Soğuk açılışta iOS dokunmayı `didReceive` ile zaten
@@ -131,7 +149,8 @@ yazılmaz. Yani uygulama bu iki çağrıyı **ne zaman başlattığını düşü
 
 **Genel API:** `Cizeylem.initialize` · `track` · `identify` · `setUserProperties` · `setUserPropertiesOnce` ·
 `addUserProperties` · `unsetUserProperties` · `sendUserProperties` · `setConsent` · `setOptOut` ·
-`handleDeepLink` · `setPushToken` · `handlePushOpen` · `flush` · `reset` · `distinctId()` · `stats()` — ve `Configuration`, `Consent`, `Stats`.
+`handleDeepLink` · `setPushToken` · `handlePushOpen` · `flush` · `reset` · `distinctId()` · `stats()` — ve
+`Configuration` (`pushOpenHandler` dâhil), `Consent`, `Stats`.
 
 Çalışan bir örnek için [`Samples/`](Samples) (iOS ve tvOS örnek uygulamaları).
 

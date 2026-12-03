@@ -141,8 +141,19 @@ public enum Cizeylem {
     /// }
     /// ```
     ///
-    /// Dokunma başına bir `$push_opened` olayı gönderir (`props: { run_id }`). Yükten yalnız
-    /// `deep_link` ve `push_run_id` okunur; başka hiçbir anahtar sözleşmenin parçası değildir.
+    /// İki iş yapar:
+    /// 1. Yükteki `deep_link`'i uygulamanın yönlendirmesine verir — `Configuration.pushOpenHandler`
+    ///    varsa ona (ana aktörde), yoksa link uygulamanın `Info.plist`'te bildirdiği KENDİ
+    ///    şemalarından biriyse sistem açılışına. Kendi şeması olmayan bir hedef (başka uygulama,
+    ///    tarayıcı) açılmaz: bildirim yükü uygulamayı yabancı bir yere götüremez. Evrensel
+    ///    bağlantı (`https://…`) kullanan uygulama `pushOpenHandler` verir.
+    /// 2. Dokunma başına bir `$push_opened` olayı gönderir (`props: { run_id }`).
+    ///
+    /// Açılış olaydan bağımsızdır: `push_run_id` yoksa ya da rıza verilmemişse link yine açılır,
+    /// yalnız olay yazılmaz — kullanıcının dokunduğu sayfaya gitmesi ölçüm değildir.
+    ///
+    /// Yükten yalnız `deep_link`, `push_run_id` ve `silent` okunur; başka hiçbir anahtar
+    /// sözleşmenin parçası değildir. Sessiz yoklamada (`silent` = 1) hiçbir şey açılmaz.
     /// `push_run_id` (tamsayı ya da sayısal dizge, >= 1) yoksa olay gitmez (sessiz mesaj, eski
     /// bildirim).
     ///

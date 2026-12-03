@@ -69,6 +69,40 @@ private actor FlakyNet: BatchSending {
     }
 }
 
+/// Ana aktöre ya da açma dikişine düşen URL'leri biriktirir.
+private actor OpenRecorder {
+    private(set) var urls: [URL] = []
+
+    func record(_ url: URL) { urls.append(url) }
+
+    /// İlk URL'i bekler (iş ana aktöre post edildiği için eşzamanlı değildir).
+    func waitForFirst(timeout: Double = 2) async -> URL? {
+        for _ in 0..<Int(timeout / 0.01) {
+            if let first = urls.first { return first }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return urls.first
+    }
+
+    /// "Hiçbir şey açılmadı"yı kanıtlamak için: bekleyen işler bitsin diye kısa bir süre tanır.
+    func allAfterSettling() async -> [URL] {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        return urls
+    }
+}
+
+/// `Configuration.logger` satırlarını biriktirir.
+private actor LogRecorder {
+    private(set) var lines: [String] = []
+
+    func record(_ line: String) { lines.append(line) }
+
+    func allAfterSettling() async -> [String] {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        return lines
+    }
+}
+
 final class PushTokenTests: XCTestCase {
     private var root: URL!
     private var suite: String!
@@ -91,7 +125,10 @@ final class PushTokenTests: XCTestCase {
     private func core(
         _ net: any BatchSending,
         permission: FakePermission = FakePermission(.authorized),
-        environment: PushEnvironment = .production
+        environment: PushEnvironment = .production,
+        pushOpenHandler: (@MainActor @Sendable (URL) -> Void)? = nil,
+        ownSchemes: Set<String> = ["example"],
+        opener: OpenRecorder? = nil
     ) -> Core {
         var d = Core.Dependencies()
         d.platform = Platform(
@@ -104,15 +141,25 @@ final class PushTokenTests: XCTestCase {
         d.makeTransport = { _ in net }
         d.pushEnvironment = { environment }
         d.pushPermission = permission
-        return Core(config: Configuration(writeKey: "ck_w_test", flushInterval: 0, legacyAmplitude: false), deps: d)
+        d.ownURLSchemes = { ownSchemes }
+        if let opener { d.openURL = { url in await opener.record(url) } }
+        return Core(
+            config: Configuration(
+                writeKey: "ck_w_test", flushInterval: 0, legacyAmplitude: false,
+                pushOpenHandler: pushOpenHandler),
+            deps: d)
     }
 
     private func started(
         _ net: PushNet,
         permission: FakePermission = FakePermission(.authorized),
-        environment: PushEnvironment = .production
+        environment: PushEnvironment = .production,
+        pushOpenHandler: (@MainActor @Sendable (URL) -> Void)? = nil,
+        ownSchemes: Set<String> = ["example"],
+        opener: OpenRecorder? = nil
     ) async -> Core {
-        let c = core(net, permission: permission, environment: environment)
+        let c = core(net, permission: permission, environment: environment,
+                     pushOpenHandler: pushOpenHandler, ownSchemes: ownSchemes, opener: opener)
         await c.start()
         await c.setConsent(Consent(analytics: true))
         return c
@@ -460,6 +507,149 @@ final class PushTokenTests: XCTestCase {
         XCTAssertEqual(Set(ids).count, 1, "yeniden gönderimde insert_id değişmez")
     }
 
+    // MARK: - Dokunulan bildirimin linki uygulamaya ulaşır
+
+    func testPushOpen_LinkUygulamaninIsleyicisineGider() async {
+        let net = PushNet()
+        let box = OpenRecorder()
+        let core = await started(net, pushOpenHandler: { url in
+            Task { await box.record(url) }
+        })
+        await open(core, ["deep_link": "example://bolum/42", "push_run_id": 7])
+        let first = await box.waitForFirst()
+        XCTAssertEqual(first?.absoluteString, "example://bolum/42",
+                       "yükteki link uygulamanın yönlendirmesine verilmeli")
+    }
+
+    func testPushOpen_IsleyiciYoksaUygulamanınKendiSemasinaDuser() async {
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = await started(net, opener: opener)
+        await open(core, ["deep_link": "example://bolum/42", "push_run_id": 7])
+        let got = await opener.waitForFirst()
+        XCTAssertEqual(got?.absoluteString, "example://bolum/42")
+    }
+
+    func testPushOpen_YabanciSemaAcilmaz() async {
+        // `setPackage` karşılığı: yük, uygulamayı BAŞKA bir hedefe (tarayıcı, başka uygulama)
+        // yönlendiremez. Uygulamanın Info.plist'te bildirmediği şema düşürülür.
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = await started(net, ownSchemes: ["example"], opener: opener)
+        for link in ["yabanci://x", "https://example.com/x"] {
+            await open(core, ["deep_link": link, "push_run_id": 7])
+        }
+        let opened = await opener.allAfterSettling()
+        XCTAssertTrue(opened.isEmpty, "yabancı hedef açılmaz")
+    }
+
+    func testPushOpen_IsleyiciVarkenSemaSiniriYok() async {
+        // Kendi yönlendiricisini veren uygulama hedefi kendi seçer; evrensel bağlantı da gelir.
+        let net = PushNet()
+        let box = OpenRecorder()
+        let core = await started(net, pushOpenHandler: { url in
+            Task { await box.record(url) }
+        }, ownSchemes: [])
+        await open(core, ["deep_link": "https://example.com/bolum/42", "push_run_id": 7])
+        let got = await box.waitForFirst()
+        XCTAssertEqual(got?.absoluteString, "https://example.com/bolum/42")
+    }
+
+    func testPushOpen_TehlikeliSemalarReddedilir() {
+        // Link sunucudan gelir. Uygulamanın içini okuyan ya da betik çalıştıran bir şemayı
+        // bildirimden açmak, bildirimi yetki yükseltme aracına çevirirdi (Android ile aynı liste).
+        for link in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x",
+                     "about:blank", "jar:x", "content://a/b", "intent://x"] {
+            XCTAssertFalse(PushOpen.routable(link), link)
+        }
+        for link in ["example://x", "https://example.com", "my-app.v2://x"] {
+            XCTAssertTrue(PushOpen.routable(link), link)
+        }
+        for link in ["", "x", ":yol", "example:", "9ab://x"] {
+            XCTAssertFalse(PushOpen.routable(link), link)
+        }
+    }
+
+    func testPushOpen_SessizYoklamaAcilmaz() async {
+        // Yoklama kullanıcıya hiçbir şey göstermemeli ve uygulamada hiçbir iş tetiklememeli.
+        XCTAssertNil(PushToken.deepLink(["deep_link": "example://x", "silent": "1"]))
+        XCTAssertNil(PushToken.deepLink(["deep_link": "example://x", "silent": 1]))
+        XCTAssertEqual(PushToken.deepLink(["deep_link": "example://x", "silent": "0"]), "example://x")
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = await started(net, opener: opener)
+        await open(core, ["deep_link": "example://x", "silent": "1", "push_run_id": 7])
+        let openedURLs = await opener.allAfterSettling()
+        XCTAssertTrue(openedURLs.isEmpty)
+    }
+
+    func testPushOpen_LinkYoksaHicbirSeyAcilmaz() async {
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = await started(net, opener: opener)
+        await open(core, ["push_run_id": 7])
+        let openedURLs = await opener.allAfterSettling()
+        XCTAssertTrue(openedURLs.isEmpty)
+    }
+
+    func testPushOpen_LinkRunIdOlmadanDaAcilir() async {
+        // `$push_opened` olayı run id ister; AÇILIŞ istemez. Eski ya da elle kurulmuş bir
+        // bildirimde kullanıcı yine gitmek istediği yere gider.
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = await started(net, opener: opener)
+        await open(core, ["deep_link": "example://bolum/42"])
+        let first = await opener.waitForFirst()
+        XCTAssertEqual(first?.absoluteString, "example://bolum/42")
+        let events = await opened(net)
+        XCTAssertTrue(events.isEmpty, "run id yok → olay yok")
+    }
+
+    func testPushOpen_RizaYokkaDaAcilir() async {
+        // Açılış ölçüm değil, kullanıcının niyeti: rıza vermemiş kullanıcı da dokunduğu sayfaya
+        // gider. Olay yine yazılmaz.
+        let net = PushNet()
+        let opener = OpenRecorder()
+        let core = core(net, opener: opener)
+        await core.start()
+        await open(core, ["deep_link": "example://bolum/42", "push_run_id": 7])
+        let first = await opener.waitForFirst()
+        XCTAssertEqual(first?.absoluteString, "example://bolum/42")
+        let events = await opened(net)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testPushOpen_IsleyiciAnaAktordeCagrilir() {
+        // Sözleşme: işleyici ana aktörde çağrılır, yani uygulama doğrudan yönlendirme yapabilir.
+        // Tip düzeyinde sabitlenir; `@MainActor` olmayan bir imza derlenmez.
+        let handler: (@MainActor @Sendable (URL) -> Void)? = { _ in MainActor.assertIsolated() }
+        let config = Configuration(writeKey: "ck_w_test", pushOpenHandler: handler)
+        XCTAssertNotNil(config.pushOpenHandler)
+    }
+
+    func testPushOpen_LinkLogaGirmez() async {
+        // Kampanya linki kişisel veri taşıyabilir; uyarı metni linkin KENDİSİNİ yazmaz.
+        let lines = LogRecorder()
+        var d = Core.Dependencies()
+        d.platform = Platform(
+            name: "ios", queueDirectory: queueDir, maxEvents: 1000, maxBytes: 5 * 1024 * 1024, flushAt: 30)
+        d.defaultsSuite = suite
+        try? Data("{}".utf8).write(to: lifeURL)
+        d.lifecycle = LifecycleLocation(url: lifeURL, usesDefaults: false)
+        d.amplitudeLibraryDirectory = root.appendingPathComponent("amp")
+        d.makeTransport = { _ in PushNet() }
+        d.ownURLSchemes = { [] }
+        let core = Core(
+            config: Configuration(
+                writeKey: "ck_w_test", flushInterval: 0, legacyAmplitude: false,
+                logger: { line in Task { await lines.record(line) } }),
+            deps: d)
+        await core.start()
+        await open(core, ["deep_link": "example://gizli-kullanici-123", "push_run_id": 7])
+        let all = await lines.allAfterSettling().joined(separator: "\n")
+        XCTAssertFalse(all.contains("gizli-kullanici-123"), "link loga girmemeli: \(all)")
+    }
+
     func testFacadeInitializeOncesiCokmez() {
         Cizeylem.setPushToken(Data([0x01, 0x02]))
         Cizeylem.handlePushOpen(["aps": ["alert": "x"]])
@@ -510,7 +700,7 @@ final class PushTokenTests: XCTestCase {
         let pipe = CommandPipe()
         pipe.send(.pushToken(Data(repeating: 0x0a, count: 32)))
         pipe.send(.pushToken(Data(repeating: 0x0b, count: 32)))
-        // Podbee'nin sırası: initialize, sonra rıza.
+        // Ev sahibinin sırası: initialize, sonra rıza.
         pipe.send(.start(testConfig, pipeDeps(net)))
         pipe.send(.setConsent(Consent(analytics: true)))
         await drain(pipe)

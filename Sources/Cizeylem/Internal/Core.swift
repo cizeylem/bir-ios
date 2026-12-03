@@ -220,6 +220,11 @@ actor Core {
         /// Bildirim izni. Yalnız OKUR; izin ne bu yoldan ne başka bir yoldan İSTENİR
         /// (spec §5.2).
         var pushPermission: any PushPermissionReading = SystemPushPermission()
+        /// Uygulamanın `Info.plist`'te bildirdiği kendi URL şemaları (bildirimden gelen linkin
+        /// işleyicisiz açılabileceği tek küme).
+        var ownURLSchemes: @Sendable () -> Set<String> = { PushOpen.declaredSchemes() }
+        /// İşleyici verilmediğinde linki açan yol.
+        var openURL: @Sendable (URL) async -> Void = { url in await PushOpen.open(url) }
         var consentReadFile: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
         var deviceIdReadFile: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
         var makeTransport: @Sendable (Configuration) -> BatchSending = { config in
@@ -711,9 +716,40 @@ actor Core {
     /// (sessiz yoklama, eski bildirim) olay GİTMEZ. `deep_link` işleme davranışı değişmedi:
     /// bağlantıyı açmak uygulamanın işidir, SDK onu olaya koymaz. Rıza yoksa `enqueue` olayı
     /// zaten üretmez (diğer sistem olaylarıyla aynı).
-    func handlePushOpen(deepLink _: String?, runId: Int64?) async {
+    func handlePushOpen(deepLink: String?, runId: Int64?) async {
+        // Açılış ÖNCE: kullanıcı dokunduğu sayfayı bekliyor, olay yazımı onu bekletmemeli.
+        // Rızaya da bağlı değildir — gitmek istediği yere gitmek ölçüm değil, kullanıcının
+        // niyetidir; rıza yoksa yalnız OLAY yazılmaz.
+        routePushOpen(deepLink)
         guard let runId, runId >= 1 else { return }
         await enqueue(name: "$push_opened", props: ["run_id": .int(runId)], eventUserId: nil, extraSet: nil)
+    }
+
+    /// Bildirimdeki linki uygulamaya ulaştırır: önce `Configuration.pushOpenHandler`, yoksa
+    /// uygulamanın KENDİ şemalarından biriyse sistem açılışı.
+    ///
+    /// SDK hedefi yorumlamaz ve URL'i değiştirmez. İş ana aktöre bırakılır (açma ve çoğu
+    /// yönlendirici ana aktör işidir); çağıran beklemez.
+    private func routePushOpen(_ deepLink: String?) {
+        guard let link = deepLink, !link.isEmpty else { return }
+        guard PushOpen.routable(link), let url = URL(string: link) else {
+            // Linkin KENDİSİ loglanmaz: kampanya linki kişisel veri taşıyabilir.
+            warn("bildirimdeki deep link açılabilir bir şema taşımıyor; yok sayıldı")
+            return
+        }
+        if let handler = config.pushOpenHandler {
+            Task { @MainActor in handler(url) }
+            return
+        }
+        // İşleyici yok: Android'in `setPackage` kuralının karşılığı. Yalnız uygulamanın kendi
+        // bildirdiği şema açılır, yani yük uygulamayı yabancı bir hedefe yönlendiremez.
+        let scheme = (url.scheme ?? "").lowercased()
+        guard deps.ownURLSchemes().contains(scheme) else {
+            warn("bildirimdeki deep link uygulamanın kendi şemalarından biri değil; pushOpenHandler verin")
+            return
+        }
+        let open = deps.openURL
+        Task { await open(url) }
     }
 
     /// `reset()`: yeni anonim UUID, sunucuya çağrı yok (SPEC §2).

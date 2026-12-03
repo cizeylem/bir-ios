@@ -39,6 +39,16 @@ public struct Configuration: Sendable {
     ///
     /// Her thread'den ve actor'den çağrılabilir; bu yüzden `@Sendable`.
     public let logger: (@Sendable (String) -> Void)?
+    /// Bildirime dokunulduğunda açılacak deep link'i **uygulamanın kendi yönlendirmesine**
+    /// veren kanal.
+    ///
+    /// Verilmezse SDK linki uygulamanın `Info.plist`'te bildirdiği **kendi** URL şemalarından
+    /// biriyse açar; değilse hiçbir şey yapmaz. Kendi yönlendiricisi olan uygulama (SwiftUI
+    /// `onOpenURL`, bir router sınıfı) bunu vererek uygulamanın kendini yeniden açmasından
+    /// kaçınır ve evrensel bağlantıları da kendi karşılar.
+    ///
+    /// Ana aktörde çağrılır. SDK linki yalnız iletir: olay yazmaz, URL'i değiştirmez.
+    public let pushOpenHandler: (@MainActor @Sendable (URL) -> Void)?
 
     public init(
         writeKey: String,
@@ -49,7 +59,8 @@ public struct Configuration: Sendable {
         flushInterval: TimeInterval = 30,
         legacyAmplitude: Bool = true,
         legacyAmplitudeApiKey: String? = nil,
-        logger: (@Sendable (String) -> Void)? = nil
+        logger: (@Sendable (String) -> Void)? = nil,
+        pushOpenHandler: (@MainActor @Sendable (URL) -> Void)? = nil
     ) {
         self.writeKey = writeKey
         self.endpoint = endpoint
@@ -60,6 +71,7 @@ public struct Configuration: Sendable {
         self.legacyAmplitude = legacyAmplitude
         self.legacyAmplitudeApiKey = legacyAmplitudeApiKey
         self.logger = logger
+        self.pushOpenHandler = pushOpenHandler
     }
 
     public static let defaultEndpoint = URL(string: "https://in.cizeylem.com")!
