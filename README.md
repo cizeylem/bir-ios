@@ -18,8 +18,8 @@ rıza yönetimi ve isteğe bağlı attribution. Davranışı web/JS SDK'sıyla a
 | tvOS | 15.0 |
 | macOS | 12.0 |
 
-Swift 6 araç zinciri gerekir (`swift-tools-version: 6.0`). Testler iOS ve tvOS simülatöründe ve macOS'ta koşar;
-iOS 15 / tvOS 15 çalışma zamanında henüz koşulmadı ([`docs/AS-BUILT.md`](docs/AS-BUILT.md) §1, §5).
+Swift 6 araç zinciri gerekir (`swift-tools-version: 6.0`). CI testleri macOS'ta ve en yeni iOS ve tvOS
+simülatöründe koşar.
 
 ## Kurulum (Swift Package Manager)
 
@@ -255,8 +255,7 @@ Ayrıntı: [`docs/SPEC.md`](docs/SPEC.md) §6.
 
 ## Belgeler
 
-- [`docs/SPEC.md`](docs/SPEC.md): şartname (protokol, context alanları, rıza, kimlik, attribution)
-- [`docs/AS-BUILT.md`](docs/AS-BUILT.md): yapılan ve kanıtlanan/kanıtlanmayan
+- [`docs/SPEC.md`](docs/SPEC.md): SDK sözleşmesi (protokol, context alanları, rıza, kimlik, attribution, push)
 - [`docs/RELEASE.md`](docs/RELEASE.md): yayın süreci
 
 ## Lisans

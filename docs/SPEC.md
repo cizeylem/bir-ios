@@ -1,17 +1,7 @@
-# bir-ios — SDK şartnamesi
+# bir-ios — SDK sözleşmesi
 
-Kaynak: ClickUp Doc [Mobil SDK + MMP planı](https://app.clickup.com/6653229/docs/6b19d-8375)
-sayfa "1 · SDK şartnamesi" (§4) ve "2 · SDK promptları" (SJ / SJ-A / SK);
-`cizeylem-1/docs/PROTOCOL.md`; `cizeylem-1/docs/ARASTIRMA-MOBIL-CIHAZ-VERISI.md` §2.14, §3, §5, §6.1.
-Referans davranış: `cizeylem/bir-js` → `packages/core/src/client.ts`.
-
-Bu dosya planın dayandığı sözleşmedir. Plan ile birlikte okunur.
-Android eşi `cizeylem/bir-android` → `docs/SPEC.md`; **alan adları ikisinde aynıdır.**
-
-## 0. Amaç
-
-Mevcut AppsFlyer/Amplitude kurulumlarından Çizeylem'e geçiş için native Swift analitik
-SDK'sı: iOS + tvOS + macOS. Davranış web/JS SDK'sıyla **birebir aynı**.
+Swift analitik SDK'sının davranış sözleşmesi: iOS, tvOS, macOS. Sunucu sözleşmesi `cizeylem-1/docs/PROTOCOL.md`.
+Android eşi `bir-android/docs/SPEC.md`; **alan adları ikisinde aynıdır.**
 
 ## 1. Paketler
 
@@ -23,7 +13,7 @@ SDK'sı: iOS + tvOS + macOS. Davranış web/JS SDK'sıyla **birebir aynı**.
 - **Sıfır bağımlılık** (yalnız Apple sistem framework'leri).
 - Swift 6, strict concurrency.
 - `Package.swift` depo kökünde; tag **öneksiz** (`1.0.0-beta.1`).
-- **CocoaPods trunk kullanılmaz** (2 Ara 2026'da kapanıyor); gerekirse repoda `:git`/`:tag` podspec.
+- **CocoaPods trunk kullanılmaz**; dağıtım yalnız SPM ve git tag'i.
 - Privacy Manifest her hedefte.
 
 ## 2. Protokol (PROTOCOL.md v1)
@@ -39,14 +29,14 @@ SDK'sı: iOS + tvOS + macOS. Davranış web/JS SDK'sıyla **birebir aynı**.
 - `$identify`: `distinct_id` (eski anonim) + `user_id`; sonrası `distinct_id = user_id`.
 - `reset()`: yeni anonim UUID, sunucuya çağrı yok.
 
-## 3. §4 şartname
+## 3. Davranış
 
 | Konu | iOS / macOS | tvOS |
 |---|---|---|
 | Kurulum | `init("ck_w_…")` tek satır | aynı |
-| Kuyruk | Dosya, `.tmp` → atomik rename; Application Support; ≤ 1.000 event / 5 MB | **Caches**; ≤ 100 event |
+| Kuyruk | Dosya, `.tmp` → atomik rename; Application Support; ≤ 1.000 event / 5 MB | **Caches**; ≤ 100 event / 5 MB |
 | Flush | 30 event · 30 sn · arka plana geçiş | **5 event** · 30 sn · arka plana geçiş |
-| Retry | 1 / 8 / 32 / 128 / 300 sn, ±%50 jitter; 5xx'te asla düşürme; 413 böl; 401 dur; 429 30 sn | aynı |
+| Retry | 1 / 8 / 32 / 128 / 300 sn, jitter [%50, %100]; 5xx'te asla düşürme; 413 böl; 401 dur; 429 `Retry-After`, yoksa 30 sn | aynı |
 | device_id | Rastgele UUID v4; Application Support dosyası + `isExcludedFromBackup` + IDFV yerel özeti | **UserDefaults** (+ aynı IDFV kontrolü) |
 | Oturum | `session_id` = oturum başlangıcının epoch ms'i (string); 30 dk hareketsizlik → yeni oturum | aynı |
 | Yaşam döngüsü | `cz_app_installed{existing_install}` · `cz_app_updated` · `cz_app_opened` · `cz_app_backgrounded` | aynı |
@@ -63,12 +53,12 @@ kimlik yedekten gelmiştir → yeni id. IDFV **sunucuya gitmez**.
 IDFV, cihaz yeniden başladıktan sonra ilk kilit açılana kadar `nil` dönebilir; o açılışta
 yedek kontrolü **atlanır**, kimlik üretimi IDFV'yi beklemez.
 
-## 4. Context alanları (ARASTIRMA §5.1 / §5.2)
+## 4. Context alanları
 
 Mevcut (PROTOCOL §2): `platform`, `app_version`, `os_name`, `os_version`, `device_model`,
 `device_type`, `locale`, `timezone`, `screen_width`, `screen_height`.
 
-Eklenenler (S1 ile sunucuya girecek; o gelene kadar gönderilir ama **saklanmaz**):
+Mobil ek alanlar:
 
 | Alan | Değer kümesi |
 |---|---|
@@ -82,8 +72,8 @@ Eklenenler (S1 ile sunucuya girecek; o gelene kadar gönderilir ama **saklanmaz*
 | `platform` | `ios` · `tvos` · `macos` |
 | `device_type` | `mobile` · `tablet` · `tv` · `desktop` |
 | `os_name` | `iOS` · `iPadOS` · `tvOS` · `macOS` |
-| `att_status` | `authorized` · `denied` · `restricted` · `not_determined` · `unavailable` (S3) |
-| `consent_scope` | verilen rıza anahtarları (S3) |
+| `att_status` | `authorized` · `denied` · `restricted` · `not_determined` · `unavailable` |
+| `consent_scope` | verilen rıza anahtarları |
 
 `screen_width`/`screen_height`: **pt**, doğal yöne normalize.
 `device_model`: ham model kodu (`iPhone17,3`); pazarlama adı sunucuda.
@@ -99,12 +89,12 @@ Eklenenler (S1 ile sunucuya girecek; o gelene kadar gönderilir ama **saklanmaz*
 | `+ attribution` | Token `device_id` ile |
 | `+ adSharing` | `att_status` her event'te; IDFA yalnız ATT `authorized` ise okunur |
 
-**ATT sırası (K7):** önce uygulama içi rıza ekranı, sonra ATT — ve yalnız `adSharing`
+**ATT sırası:** önce uygulama içi rıza ekranı, sonra ATT — ve yalnız `adSharing`
 verildiyse. ATT hukuki rıza **değildir**. SDK ATT izni **istemez**, yalnız durumu okur.
 
 İlke: **parmak izi (IP+UA eşleşmesi) hiçbir yerde yazılmaz.**
 
-## 6. Kimlik ve Amplitude devralma (ARASTIRMA §3)
+## 6. Kimlik ve Amplitude devralma
 
 device_id = rastgele UUID v4. IDFV device_id **olmaz** (vendor genelinde paylaşılır,
 `reset()` onu değiştiremez).
@@ -113,30 +103,37 @@ Devralma sırası (salt okuma, ilk bulan kazanır):
 1. Açık `Configuration(deviceId:)`
 2. Kendi depomuz
 3. Amplitude-Swift UserDefaults suite'i
-   `com.amplitude.storage.amplitude-swift-storage-<apiKey>-<instance>`
-4. Eski SQLite `Library/com.amplitude.database`, tablo `store`, anahtar `device_id`
+   `com.amplitude.storage.amplitude-swift-storage-<apiKey>-<instance>`; `<apiKey>` **Amplitude'un** anahtarı
+   (`Configuration.legacyAmplitudeApiKey`, write key değil; `nil` ise bu adım atlanır), varsayılan `<instance>`
+   `$default_instance`
+4. Eski ObjC SQLite `Library/com.amplitude.database` (adlı örnekte `com.amplitude.database_<instance>`),
+   tablo `store`, anahtar `device_id`
 5. Yeni UUID
 
-Geçersiz değerler elenir: `""`, `unknown`, `000000000000000`, sıfır-UUID.
+Geçersiz değerler elenir (`AmplitudeTakeover.invalidIds`): boş, Amplitude'un bilinen sahte kimlikleri, sıfır-UUID.
 Devralma olduysa `$set_once {migrated_from}` + `cz_app_installed{existing_install: true}`.
-Amplitude'un `optOut` değeri korunur. Amplitude kaydı **silinmez/değiştirilmez**.
+Amplitude'un `optOut` değeri (ObjC SQLite `long_store`) korunur. Amplitude kaydı **silinmez/değiştirilmez**.
 
-## 7. Privacy Manifest (ARASTIRMA §6.1)
+`setConsent(Consent())` (üçü kapalı) yıkıcıdır: kuyruk, `device_id`, oturum ve `user_id` silinir.
+
+## 7. Privacy Manifest
 
 - `NSPrivacyTracking = false`
 - `NSPrivacyTrackingDomains` **boş** — ingest alanı tracking domain değil
 - `NSPrivacyAccessedAPITypes`: `NSPrivacyAccessedAPICategoryUserDefaults`, sebep **`CA92.1`**
 - Sistem açılış süresi ve disk alanı API'leri **kullanılmaz** (dolayısıyla beyan da yok)
-- Xcode privacy report çıktısı depoda (`docs/AS-BUILT.md`)
+- `CizeylemAttribution`'ın kendi manifest'i `DeviceID` ve `AdvertisingData` toplanan veri türlerini beyan eder
+  (`Linked=true`, `Tracking=false`, amaç `Analytics`). Takip kararı uygulamanındır.
+- Privacy report yalnız Xcode arayüzünde üretilir (`docs/RELEASE.md`).
 
-## 8. Attribution modülü (SJ-A, §5.2)
+## 8. Attribution modülü
 
 | Sinyal | Kural |
 |---|---|
 | AdServices token | `attributionToken()`, `#if !os(tvOS)`; sunucu çözer (cizeylem-1 `PROTOCOL.md` §9.1). Rıza yoksa kimliksiz uca. Her denemede taze üretilir, diske yazılmaz. Hata yalnız `networkError` / `internalError` (geçici, sonra yeniden) ve `platformNotSupported` (token'sız gider); Apple Ads dışı kurulum da token üretir |
 | ATT durumu | **Okunur**, istenmez. `att_status` alanına yazılır |
 | IDFA | Yalnız ATT `authorized` **ve** `adSharing` |
-| SKAN / AAK yazıcı | İlk açılışta `updateConversionValue`; uzaktan, sürümlü JSON şema; fine/coarse/lockWindow. **Varsayılan KAPALI** — paralel testte AppsFlyer yazar (K8) |
+| SKAN / AAK yazıcı | İlk açılışta `updateConversionValue`; uzaktan, sürümlü JSON şema; fine/coarse/lockWindow. **Varsayılan KAPALI** (`Attribution.enableConversionWriter`) |
 
 tvOS'ta AdServices / AdAttributionKit / SKAdNetwork **yoktur**.
 
@@ -154,7 +151,7 @@ nesnesidir, gzip'lenir, yetki `Authorization: Bearer <write_key>`. Sunucu sinyal
 olarak saklar ve token'ı 24 saat içinde Apple'a sorar; sonuç `$attribution_resolved` olayıdır (PROTOCOL §9.1). İzleme adresi ayrıdır çünkü iOS 17+ `NSPrivacyTrackingDomains`'teki host'ları ATT izni
 vermemiş kullanıcıda engeller; uygulama listeye yalnız `trackingEndpoint` host'unu yazar (README).
 
-### 8.2 Teslim garantisi (0.4.0)
+### 8.2 Teslim garantisi
 
 Sinyal kurulum başına bir kez **ve kesin** gitmelidir: token 24 saat yaşar, kaybolan sinyal geri gelmez.
 
@@ -167,41 +164,24 @@ Sinyal kurulum başına bir kez **ve kesin** gitmelidir: token 24 saat yaşar, k
 | Deneme anları | `start`; her `didBecomeActive`; aynı süreçte geçici sonuçtan sonra 5 sn, 30 sn, 2 dk, 10 dk. Sonra bir sonraki ön plana geliş. Aynı anda tek deneme; deneme sürerken gelen çağrı (yeni rıza, ön plan) deneme bitince bir kez daha koşar. Art arda `start` çağrıları çağrı sırasıyla uygulanır |
 | Zarf | `insert_id` sinyal başına bir kez üretilir, tekrarlarda **değişmez**; `time` = `first_signal_at_ms`; `sent_at` = isteğin anı (PROTOCOL §9). Sunucu tekrarı ayıklar, olay zamanı kurulum anı kalır |
 | 6 gün | Bekleyen sinyal 6 günden eskiyse yeni `insert_id` ve şimdiki zamanla gider (sunucu 7 günden eski olay zamanını düşürür) |
-| Sonuç | `2xx` → bitti. `400` → bitti (gövde kalıcı reddedildi). `401/403` ya da SDK kurulmamış → bu süreçte durur, sonraki `start`'ta yeniden. Diğer her şey (ağ, `5xx`, `429`, kimlikli uçta henüz `device_id` yok) → bekliyor |
+| Sonuç | `2xx` → bitti. `400` → bitti (gövde kalıcı reddedildi). `401/403` ya da SDK kurulmamış → bu süreçte durur, sonraki `start`'ta yeniden. Diğer her şey (ağ, `5xx`, `429`, kimlikli uçta `device_id` yok) → bekliyor |
 | Yeni sinyal | Gitmiş sinyalden sonra yalnız: ATT durumu son gidenden farklıysa, durumsuz gitmiş sinyalde durum okunabilir hâle geldiyse (rıza genişledi) ya da kimliksiz gitmiş sinyalde kimlikli yol açıldıysa |
-| Kayıt yokken | Kurulum **30 günden** gençse yeni sinyal açılır; daha eskiyse (0.3.0'dan yükseltme, SDK'yı yeni alan uygulama) sinyal gitmiş sayılır ve o anki ATT durumu kaydedilir. 30 gün Apple'ın tıklama penceresi; bu pencerede ikinci sinyal gitse de sunucu aynı cihazın 30 gün içindeki ikinci token'ını Apple'a sormaz. Kilitli cihazda okunamayan kayıtta deneme atlanır |
+| Kayıt yokken | Kurulum **30 günden** gençse yeni sinyal açılır; daha eskiyse (eski sürümden yükseltme, SDK'yı yeni alan uygulama) sinyal gitmiş sayılır ve o anki ATT durumu kaydedilir. 30 gün Apple'ın tıklama penceresi; bu pencerede ikinci sinyal gitse de sunucu aynı cihazın 30 gün içindeki ikinci token'ını Apple'a sormaz. Kilitli cihazda okunamayan kayıtta deneme atlanır |
 | Kalıcı token hatası | Token üretimi 6 denemede geçici hatayla düştüyse sinyal token'sız gider (ATT durumu ve IDFA kaybolmasın) |
-| Kendi sink'i | `AttributionSink`'i kendisi uygulayan host'ta kalıcı durum ve tekrar yoktur: süreç başına tek gönderim (0.3.0 davranışı) |
-| Deneme yolu | Yalnız `DEBUG` derlemede `Attribution.debugSendFreshToken(sink:consent:)`: durumdan bağımsız, taze token ve yeni `insert_id` (geç token'ın aynı kurulumu çözüp çözmediğini denemek için; cizeylem-1 BACKLOG ASA.2) |
+| Kendi sink'i | `AttributionSink`'i kendisi uygulayan host'ta kalıcı durum ve tekrar yoktur: süreç başına tek gönderim |
+| Deneme yolu | Yalnız `DEBUG` derlemede `Attribution.debugSendFreshToken(sink:consent:)`: durumdan bağımsız, taze token ve yeni `insert_id` (geç token'ın aynı kurulumu çözüp çözmediğini denemek için) |
 
 Bilinen sınırlar: kurulup hiç açılmayan uygulamanın sinyali kaybolabilir (arka plan görevi yok); 6 günden uzun
-bekleyen sinyal kurulum anını taşımaz; 0.3.0'da gönderimi başarısız olmuş 30 günden eski kurulumlar kurtarılmaz;
+bekleyen sinyal kurulum anını taşımaz; teslim durumu kaydı olmayan 30 günden eski kurulumun sinyali gitmiş sayılır;
 rızasız kullanıcı kurulumdan sonraki ilk 15 dakikada uygulamayı yeniden açarsa ikinci bir kimliksiz sinyal gidebilir
-(rızasız iz yazılamaz); attribution isteği sürerken SDK'nın komut sırası bekler (0.3.0'dan beri).
+(rızasız iz yazılamaz); attribution isteği sürerken SDK'nın komut sırası bekler.
 
-## 9. Kabul kriterleri
+## 9. Push
 
-- [ ] Birim testler yeşil (iOS + tvOS simülatörü)
-- [ ] S5 gelince `bir-js/spec/` adaptörü yeşil
-- [ ] Xcode privacy report çıktısı depoda
-- [ ] Öneksiz SPM tag yayınlandı (`1.0.0-beta.1`)
-- [ ] Pilot uygulama PR'ı: yayınlanmış tag'e bağlı, event'ler test projesinde
-      görünüyor, eski `device_id` korunmuş (merge + canlı Doğukan'da)
-
-## 10. Bizde olmayanlar (Doğukan'ı bekleyen)
-
-| Ne | Etkisi |
-|---|---|
-| Test projesi + `ck_w_` write key | Canlı sunucuya deneme gönderilemez |
-| S1 — mobil context kolonları | §4 alanları gönderilir, sunucuda saklanmaz |
-| S3 — `context.consent` / `att_status` | Context alanları sunucuda ayrı saklanmaz. (`/v1/attribution` ve `/v1/attribution/anon` uçları 0.3.0 ile sunucuda var) |
-| S5 — ortak test seti `bir-js/spec/` | "spec yeşil" yerine birim testler |
-| `research_notes/…` (sdk_engineering.md, apple_platform.md) | Doğukan'ın makinesinde; gerekirse istenecek |
-
-## 11. Açık noktalar
-
-- **[doğrula]** Amplitude-Swift UserDefaults suite adının `<instance>` eki.
-- **[sor]** macOS hedefi şartnamede var ama kabul kriterlerinde ve pilotta yok.
-  Bu planda derlenir ve birim testleri çalışır; örnek uygulama ve pilot yalnız iOS + tvOS.
-- **[sor]** Dağıtım tabanı: plan `iOS 15 / tvOS 15 / macOS 12` seçiyor. Host uygulamanın
-  bugünkü tabanı bunun üstündeyse yükseltilir.
+- `Cizeylem.setPushToken(_:)`: APNs belirtecini `$push_token` sistem olayıyla yollar; ortam sağlama profilinden,
+  bildirim izni `UNUserNotificationCenter`'dan sorulmadan okunur. SDK izin istemez. Olay yalnız yeni bilgi varsa
+  gider (ilk kayıt, belirteç ya da izin değişimi, `reset()` sonrası ilk çağrı). `initialize`'dan ve rızadan önce
+  çağrılabilir; belirteç bellekte tutulur.
+- `Cizeylem.handlePushOpen(_:)`: dokunma başına bir `$push_opened` (`props: { run_id }`, yükteki `push_run_id`).
+  Yükteki `deep_link` uygulamaya iletilir. Uygulama işleyici vermemişse link yalnız uygulamanın kendi URL
+  şemalarıyla (`CFBundleURLTypes`) açılır; tehlikeli şemalar hiç açılmaz (`Sources/Cizeylem/PushToken.swift`).
