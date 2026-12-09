@@ -60,7 +60,7 @@ CI ayrıca derleme günlüğünde derleyici uyarısını reddeder ve `VERSION` =
 - **Belge yalnız bugünü anlatır.** Plan, başlatma, devir, prompt, rapor, araştırma, as-built, sohbet notu ve durum notu
   repoya md olarak yazılmaz; plan oturumda kalır. `docs/` yalnız kodla eşleşen sözleşme, mimari ve işletim
   başvurusudur. İş bitince değişen olgu bu dosyaya ya da ilgili `docs/` belgesine işlenir; kişi adı, tarih, karar
-  kodu ve gelecek cümlesi yazılmaz.
+  kodu ve gelecek cümlesi yazılmaz. `.github/belge-denetimi.sh` bu türden adları reddeder (CI: `belge-denetimi.yml`).
 - Yorum ve belge Türkçe; kamuya açık API adları İngilizce.
 - Test sınanan birimin test hedefine yazılır (`Tests/CizeylemTests/<Birim>Tests.swift`). Test eklenince
   `scripts/test-floor.env` alt sınırı yükseltilir; CI sayı düşerse ya da test atlanırsa kırmızı.
