@@ -415,10 +415,18 @@ final class LifecycleObserverTests: XCTestCase {
         let c = NotificationCenter(), sink = LifeSink()
         let o = make(c, url, sink)
         o.start()
+        // Kayıt, gözlemcinin `.utility` görevinde yazılır; sabit bir bekleme yavaş runner'da yetmez.
+        // Olay üretilmediği için `wait` kullanılamaz: diski sınırlı süre yoklarız.
+        let expected = LifecycleStateStore.Loaded.value(LifecycleSnapshot(version: "1.0", build: "10"))
+        let store = LifecycleStateStore(url: url, usesDefaults: false, defaultsSuite: nil)
+        var loaded = store.load()
+        for _ in 0..<1500 where loaded != expected {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            loaded = store.load()
+        }
+        XCTAssertEqual(loaded, expected)
         let quiet = await sink.settle()
         XCTAssertTrue(quiet.isEmpty)
-        XCTAssertEqual(LifecycleStateStore(url: url, usesDefaults: false, defaultsSuite: nil).load(),
-                       .value(LifecycleSnapshot(version: "1.0", build: "10")))
         withExtendedLifetime(o) {}
     }
 
