@@ -72,7 +72,7 @@ run_family() {
   echo "==> $label: $dname ($family $rtname, $udid)"
   local log; log="$(mktemp -t "cizeylem-$family")"
   if xcodebuild test -scheme Cizeylem-Package -destination "id=$udid" \
-       -skipPackagePluginValidation 2>&1 | tee "$log" | grep -E "^[[:space:]]*(Test Suite 'All tests'|\*\* TEST|Executed )" ; then :; fi
+       -skipPackagePluginValidation 2>&1 | tee "$log" | grep -E "^[[:space:]]*(Test Suite 'All tests'|\*\* TEST|Executed )|: error: |Test Case .* failed|✘ |Restarting after unexpected exit|crashed" ; then :; fi
   if grep -q "\*\* TEST SUCCEEDED \*\*" "$log"; then
     # Geçti demek yetmez: sessizce atlanan test sınıfı da "geçer". Sayı alt sınırın altındaysa düşer.
     # UIKit dalları yalnız simülatörde derlenir; macOS'taki uyarı kapısı onları görmez.
