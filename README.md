@@ -24,14 +24,14 @@ simülatöründe koşar.
 ## Kurulum (Swift Package Manager)
 
 **Xcode:** *File > Add Package Dependencies…* → adres `https://github.com/cizeylem/bir-ios` → kural
-*Up to Next Minor Version*, `0.3.0` (1.0 öncesinde; bkz. [Sürümleme](#sürümleme)). Ardından hedefinize
+*Up to Next Minor Version*, `0.5.0` (1.0 öncesinde; bkz. [Sürümleme](#sürümleme)). Ardından hedefinize
 gereken ürünü (aşağıda) ekleyin.
 
 **`Package.swift`:**
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/cizeylem/bir-ios", from: "0.3.0"),
+    .package(url: "https://github.com/cizeylem/bir-ios", from: "0.5.0"),
 ],
 targets: [
     .target(
@@ -45,9 +45,9 @@ targets: [
 ]
 ```
 
-`from:` SwiftPM'de `0.3.0 ..< 1.0.0` aralığıdır, yani `0.4.0` gibi kırıcı olabilecek bir `0.x` sürümünü de
+`from:` SwiftPM'de `0.5.0 ..< 1.0.0` aralığıdır, yani `0.6.0` gibi kırıcı olabilecek bir `0.x` sürümünü de
 kabul eder. 1.0 öncesinde buna karşı korunmak için `.package(url: "https://github.com/cizeylem/bir-ios",
-.upToNextMinor(from: "0.3.0"))` kullanın.
+.upToNextMinor(from: "0.5.0"))` kullanın.
 
 CocoaPods trunk'a yayın **yapılmaz**; dağıtım yalnız SPM ve git tag'idir (bkz. [`docs/RELEASE.md`](docs/RELEASE.md)).
 
